@@ -1,5 +1,9 @@
 # tg-privacy-guard
 
+[![CI](https://github.com/chenqi3366/tg-privacy-guard/actions/workflows/ci.yml/badge.svg)](https://github.com/chenqi3366/tg-privacy-guard/actions/workflows/ci.yml)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/downloads/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
 A **zero-dependency Python standard-library** Telegram notification and dead-man's switch library designed with a **hard pre-flight privacy red-line gate**.
 
 When running unattended financial, trading, or infrastructure automations, it is dangerously easy for an exception traceback or status template to accidentally push an account ID, exact currency balance, share count, or API token into a chat channel. `tg-privacy-guard` intercepts and blocks sensitive payloads **before any HTTP request leaves the host**, and redacts matched characters even inside local error logs.
