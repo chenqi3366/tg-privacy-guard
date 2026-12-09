@@ -9,7 +9,12 @@ import time
 from typing import Callable
 from urllib import request as urlrequest
 
-from .guard import PrivacyGuard, SensitiveDataLeakError
+from ._detect import Verdict
+from .audit import AuditRecord
+from .guard import PrivacyGuard
+
+#: ``block`` discards a violating message; ``redact`` ships the masked copy.
+ON_VIOLATION_MODES = ("block", "redact")
 
 
 def _default_post(url: str, body: bytes, headers: dict[str, str], timeout: float) -> tuple[int, str]:
@@ -43,6 +48,8 @@ class TelegramNotifier:
         max_retries: int = 3,
         timeout: float = 10.0,
         backoff_base: float = 1.0,
+        on_violation: str = "block",
+        audit_sink: Callable[[AuditRecord], None] | None = None,
         http_post: Callable[[str, bytes, dict[str, str], float], tuple[int, str]] = _default_post,
     ) -> None:
         self.bot_token = (bot_token if bot_token is not None else os.getenv("TG_BOT_TOKEN", "")).strip()
@@ -52,16 +59,38 @@ class TelegramNotifier:
         self.max_retries = max(1, int(max_retries))
         self.timeout = float(timeout)
         self.backoff_base = float(backoff_base)
+        if on_violation not in ON_VIOLATION_MODES:
+            raise ValueError(f"on_violation must be one of {ON_VIOLATION_MODES!r}")
+        self.on_violation = on_violation
+        self.audit_sink = audit_sink
         self._http_post = http_post
 
+    def _record(self, report, payload: str) -> None:
+        record = AuditRecord.from_scan(
+            report.verdict, report.reason(), report.top_vector(), payload
+        )
+        if self.audit_sink is not None:
+            self.audit_sink(record)
+        # Audit lines carry the verdict, the rule, the attack vector and a
+        # hash of the payload -- never the payload itself.
+        prefix = "PRIVACY_BLOCK" if report.verdict == Verdict.BLOCK.value else "PRIVACY_MASK"
+        _append_log(self.error_log, f"{prefix} {record.to_line()}")
+
     def send(self, text: str, *, title: str | None = None, dry_run: bool = False) -> bool:
-        """Validate payload against `PrivacyGuard`, then send with exponential backoff. Never raises."""
+        """Validate payload against `PrivacyGuard`, then send with exponential backoff.
+
+        Never raises: a notification failure must not take down the batch job
+        that produced it, and neither must a privacy rejection.
+        """
         payload = f"{title}\n{text}" if title else text
-        try:
-            self.guard.assert_safe(payload)
-        except SensitiveDataLeakError as exc:
-            _append_log(self.error_log, f"PRIVACY_BLOCK: {exc}")
-            return False
+        report = self.guard.evaluate(payload)
+
+        if not report.ok:
+            self._record(report, payload)
+            if self.on_violation == "redact":
+                payload = report.redacted
+            else:
+                return False
 
         if dry_run:
             return True

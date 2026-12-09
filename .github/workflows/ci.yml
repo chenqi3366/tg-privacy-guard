@@ -8,9 +8,12 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    name: test (${{ matrix.os }} / py${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
+        os: [ubuntu-latest, windows-latest]
         python-version: ["3.10", "3.11", "3.12"]
     steps:
       - uses: actions/checkout@v4
@@ -21,5 +24,14 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -e ".[dev]"
-      - name: Run unit tests
-        run: pytest -v
+      - name: Run unit and adversarial tests
+        run: python -m pytest -v
+      - name: Replay the synthetic attack matrix
+        run: python -m tg_privacy_guard demo
+      - name: Confirm a clean payload stays clean via stdin
+        shell: bash
+        run: |
+          printf '2026-12-07T09:31:00Z 600001 +9.03%% @1.245 1.6 bps' \
+            | python -m tg_privacy_guard scan
+      - name: Funnel latency and false-positive rate
+        run: python benchmarks/bench.py --quick --json
